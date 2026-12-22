@@ -3,6 +3,7 @@ import {
   type Org, type VerificationStatus, type Member, type Role, type Module,
 } from './enterprise';
 import { gatewayFetch } from '@/lib/gateway-fetch';
+import { gatewayCredentials, type VerifiedSession } from '@/lib/auth/verified-session';
 
 // Server-only Titan backend access (Titan charter). Calls the real Titan read-layer
 // (identity-service) via the gateway with the inter-service key, and maps the
@@ -12,10 +13,11 @@ import { gatewayFetch } from '@/lib/gateway-fetch';
 // is server-only (API_GATEWAY_URL) — never shipped to the client.
 const GW = process.env.API_GATEWAY_URL ?? '';
 
-const gwHeaders = () => ({
+// About the person's own data: their token, so the service checks the owner itself. Public: the internal key.
+const gwHeaders = (who: VerifiedSession | null = null) => ({
   'Content-Type': 'application/json',
   'x-request-id': crypto.randomUUID(),
-  ...(process.env.INTERNAL_SECRET && { 'x-internal-key': process.env.INTERNAL_SECRET }),
+  ...gatewayCredentials(who),
 });
 
 export function orgFromBackend(o: Record<string, unknown>): Org {
@@ -55,11 +57,12 @@ export interface ResolvedConsole {
 // data end-to-end (C-135 §4): org + team are the user's OWN data — null/empty unless
 // the live backend returns them (never a fabricated sample). The modules map is
 // Titan's definitional catalog (shown always). `owner` from the session (P6).
-export async function resolveConsole(owner: string | null): Promise<ResolvedConsole> {
+export async function resolveConsole(who: VerifiedSession | null): Promise<ResolvedConsole> {
+  const owner = who?.username ?? null;
   if (GW) {
     try {
       const res = await gatewayFetch(`${GW}/api/identity/titan/console/${encodeURIComponent(owner || '-')}`, {
-        headers: gwHeaders(), cache: 'no-store',
+        headers: gwHeaders(who), cache: 'no-store',
       });
       if (res.ok) {
         const data = (await res.json().catch(() => ({})))?.data;
